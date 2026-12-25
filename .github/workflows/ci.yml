@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build flight, ground and web (type check included)
+        run: make build CMAKE_FLAGS=-DWARNINGS_AS_ERRORS=ON
+      - name: Run ctest, pytest with the flight binary, and the web tests
+        run: make test
+      - name: Compile the on-board core for a Cortex-M4
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib
+          make firmware CMAKE_FLAGS=-DWARNINGS_AS_ERRORS=ON
+      - name: Flight tests with the address and undefined behaviour sanitisers
+        run: |
+          cmake -S flight -B flight/build-sanitisers -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          cmake --build flight/build-sanitisers
+          ctest --test-dir flight/build-sanitisers --output-on-failure
+      - name: Run a small link campaign, with the hard cases
+        run: make campaign CAMPAIGN="--loss 0 0.3 --corruption 0.05 --delay-ms 50 250 --seeds 1 --commands 30 --jobs 5"
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: campaign-report
+          path: campaign-report

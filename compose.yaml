@@ -1,0 +1,40 @@
+# The programs only talk over the loopback interface, so the three containers share one network namespace.
+# The dashboard is published on this machine only.
+name: minisat-link
+
+x-program: &program
+  image: minisat-link
+  pull_policy: never # built here, on no registry
+  init: true
+
+services:
+  ground:
+    <<: *program
+    build: .
+    command: [uvicorn, groundstation.app:create_app, --factory, --host, 0.0.0.0, --port, "8000", --log-level, warning]
+    environment:
+      GROUND_DB: /data/ground.sqlite3
+    volumes: ["record:/data"]
+    ports: ["127.0.0.1:${PORT:-8000}:8000"]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/state')"]
+      start_period: 10s
+      start_interval: 1s
+
+  link:
+    <<: *program
+    network_mode: service:ground
+    depends_on: [ground]
+    command: [sh, -c, "exec python /app/link/lossy_link.py $$LINK"]
+    environment:
+      LINK: ${LINK:-}
+
+  flight:
+    <<: *program
+    network_mode: service:ground
+    depends_on: [link]
+    command: [/app/flight/build/flight, --memory, /data/flight.nvm]
+    volumes: ["record:/data"]
+
+volumes:
+  record:
